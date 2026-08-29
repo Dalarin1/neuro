@@ -17,19 +17,21 @@ program main
     integer, parameter :: num_epochs = 20
     real, parameter :: learning_rate = 0.1
 
+    ! Входная матрица
     real :: input_layer(input_h, input_w)
-    ! Теперь это не матрица, а СТОПКА из K матриц - 3D тензор
+    ! Скрытый слой - тензор K * 26 * 26
     real :: hidden_layer_z(K, hidden_h, hidden_w)   ! ДО активации
     real :: hidden_layer(K, hidden_h, hidden_w)     ! ПОСЛЕ активации
+    ! Выходной слой
     real :: output_layer(output_size)
 
-    ! conv теперь K отдельных ядер 3x3 - по одному на каждый фильтр
+    ! K ядер свертки conv_size * conv_size
     real :: conv(K, conv_size, conv_size)
     real :: b_conv(K)
 
-    ! W_h_o теперь принимает на вход K*26*26 чисел вместо 1*26*26
+    ! Матрица весов между скрытым слоем и выходным слоем (там полносвязность)
     real :: W_h_o(output_size, K * hidden_h * hidden_w)
-    real :: b_h_o
+    real :: b_h_o ! сдвиг для выходного слоя
 
     ! Слоевые градиенты
     real :: d_out_output(output_size)
@@ -37,7 +39,7 @@ program main
     real :: d_out_hidden(K, hidden_h, hidden_w)
     real :: d_unused(input_h, input_w)
 
-    ! Градиенты за ОДИН пример
+    ! Градиенты за один пример
     real :: dConv(K, conv_size, conv_size)
     real :: db_conv(K)
     real :: dW_h_o(output_size, K * hidden_h * hidden_w)
@@ -78,11 +80,10 @@ program main
     call random_number(conv)
     call random_number(W_h_o)
 
-    ! Веса ядер свёртки - маленький случайный разброс вокруг нуля
-    conv = (conv - 0.5) * 0.2
-    b_conv = 0.0   ! все K bias стартуют с нуля (защита от dead ReLU)
 
-    ! Веса полносвязного слоя - масштаб зависит от числа входов (K*26*26)
+    conv = (conv - 0.5) * 0.2
+    b_conv = 0.0
+
     W_h_o = (W_h_o - 0.5) * (1.0 / sqrt(real(K * hidden_h * hidden_w)))
     b_h_o = 0.0
 
@@ -105,9 +106,8 @@ program main
         ! Без этого, если исходные данные в CSV идут не вперемешку (например,
         ! сгруппированы по цифрам), мини-батчи оказываются "однородными"
         ! по классу - градиент каждого батча тянет веса к текущей цифре,
-        ! а следующий батч тут же утягивает в другую сторону. Сеть не
-        ! успевает выучить общие признаки, а просто "дёргается" вслед
-        ! за локальным сегментом данных.
+        ! а следующий батч утягивает в другую сторону.
+
         do idx = 60000, 2, -1
             call random_number(rand_val)
             rand_pos = int(rand_val * idx) + 1
@@ -118,10 +118,6 @@ program main
 
         do batch = 1, num_batches
 
-            ! БАГ БЫЛ ЗДЕСЬ: аккумуляторы обнулялись раз в ЭПОХУ (вне цикла
-            ! по batch), а не раз в БАТЧ - градиент бесконтрольно рос
-            ! по всем 5000 батчам эпохи, update_weights использовал
-            ! ever-growing значение каждый раз.
             dConv_acc = 0.0
             db_conv_acc = 0.0
             dW_h_o_acc = 0.0
@@ -129,23 +125,18 @@ program main
 
             do sample = 1, batch_size
 
-                ! БАГ БЫЛ ЗДЕСЬ: batch * batch_size + sample выходит за
-                ! границы массива на последнем батче (60001..60012)
                 idx = (batch - 1) * batch_size + sample
-
-                ! БАГ БЫЛ ЗДЕСЬ: y_true не обнулялся - единицы от прошлых
-                ! сэмплов накапливались, ломая cross-entropy
                 y_true = 0.0
                 y_true(train_labels(idx) + 1) = 1.0
 
                 input_layer = train_images(idx, :, :)
 
-                ! === Forward ===
-                ! Применяем каждый из K фильтров независимо к одному и
-                ! тому же входному изображению
+                ! Forward
+                ! Применяем каждый из K фильтров к входному изображению
                 do k_idx = 1, K
                     hidden_layer_z(k_idx, :, :) = conv2d(input_layer, conv(k_idx, :, :)) + b_conv(k_idx)
                 end do
+
                 hidden_layer = leaky_relu(hidden_layer_z)
 
                 output_layer = forward_propagate_step(flatten3(hidden_layer), W_h_o, b_h_o, &
@@ -156,7 +147,7 @@ program main
                 ! Комбинированный градиент softmax + cross-entropy
                 d_out_output = output_layer - y_true
 
-                ! === Backward ===
+                ! Backward
                 ! out -> hidden (полносвязный слой)
                 call backward_output_step(flatten3(hidden_layer), W_h_o, d_out_output, &
                                            dW_h_o, db_h_o, d_out_hidden_flat, &
@@ -165,7 +156,6 @@ program main
                 ! Разворачиваем градиент обратно в форму тензора (K, 26, 26)
                 d_out_hidden = reshape(d_out_hidden_flat, [K, hidden_h, hidden_w])
 
-                ! Домножаем на производную Leaky ReLU (используя hidden_layer_z, ДО активации!)
                 d_out_hidden = d_out_hidden * leaky_relu_dx(hidden_layer_z)
 
                 ! hidden -> input: каждый фильтр обучается независимо
@@ -189,9 +179,6 @@ program main
             call update_weights(W_h_o, b_h_o, dW_h_o_acc, db_h_o_acc, &
                                  learning_rate, output_size, K * hidden_h * hidden_w)
 
-            ! Обновляем каждый фильтр отдельно (update_weights принимает
-            ! скаляр b, а b_conv(k_idx) - как раз элемент массива, что тоже
-            ! допустимо в качестве скалярного фактического аргумента)
             do k_idx = 1, K
                 call update_weights(conv(k_idx, :, :), b_conv(k_idx), &
                                      dConv_acc(k_idx, :, :), db_conv_acc(k_idx), &
@@ -210,7 +197,7 @@ program main
 
     print *, "Обучение завершено."
 
-    ! === ПРОВЕРКА НА ТЕСТОВОМ ДАТАСЕТЕ ===
+    ! Проверка на тестовом датасете
     call get_test_data_matrix(test_images, test_labels, test_dataset_loaded)
 
     if (.not. test_dataset_loaded) then
@@ -242,7 +229,7 @@ program main
     print *, "=== Test accuracy: ", real(correct_count) / 10000.0 * 100.0, "% (", &
              correct_count, "/ 10000) ==="
 
-    ! === Сохранение весов ===
+    ! Сохранение весов
     open(unit=30, file="weights_cnn.bin", access="stream", form="unformatted", &
          status="replace", action="write")
     write(30) conv
