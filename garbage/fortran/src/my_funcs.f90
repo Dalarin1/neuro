@@ -266,4 +266,68 @@ contains
         b = b - learning_rate * db
     end subroutine update_weights
 
+    elemental function clip(x, limit) result(y)
+        real, intent(in) :: x, limit
+        real :: y
+        y = max(-limit, min(limit, x))
+    end function clip
+        ! === MAX POOLING 2x2, stride=2, K каналов ===
+    ! x         : (K, H, W) - вход, H и W должны быть чётными
+    ! y         : (K, H/2, W/2) - результат
+    ! max_i,max_j: индексы (0 или 1) внутри каждого блока 2x2, где был максимум -
+    !              запоминаем их для backward
+    subroutine maxpool2x2_forward(x, y, max_i, max_j, K, H, W)
+        integer, intent(in) :: K, H, W
+        real, intent(in) :: x(K, H, W)
+        real, intent(out) :: y(K, H/2, W/2)
+        integer, intent(out) :: max_i(K, H/2, W/2), max_j(K, H/2, W/2)
+        integer :: k_idx, i, j, bi, bj, best_i, best_j
+        real :: best_val, val
+ 
+        do k_idx = 1, K
+            do i = 1, H/2
+                do j = 1, W/2
+                    best_val = -huge(1.0)
+                    best_i = 0
+                    best_j = 0
+                    do bi = 0, 1
+                        do bj = 0, 1
+                            val = x(k_idx, (i-1)*2 + 1 + bi, (j-1)*2 + 1 + bj)
+                            if (val > best_val) then
+                                best_val = val
+                                best_i = bi
+                                best_j = bj
+                            end if
+                        end do
+                    end do
+                    y(k_idx, i, j) = best_val
+                    max_i(k_idx, i, j) = best_i
+                    max_j(k_idx, i, j) = best_j
+                end do
+            end do
+        end do
+    end subroutine maxpool2x2_forward
+ 
+    ! Backward для maxpool: градиент идёт ТОЛЬКО в ту клетку блока 2x2,
+    ! откуда был взят максимум на forward-проходе, остальные клетки
+    ! получают 0 - "маршрутизация" градиента.
+    subroutine maxpool2x2_backward(d_out, max_i, max_j, d_x, K, H, W)
+        integer, intent(in) :: K, H, W
+        real, intent(in) :: d_out(K, H/2, W/2)
+        integer, intent(in) :: max_i(K, H/2, W/2), max_j(K, H/2, W/2)
+        real, intent(out) :: d_x(K, H, W)
+        integer :: k_idx, i, j
+ 
+        d_x = 0.0
+ 
+        do k_idx = 1, K
+            do i = 1, H/2
+                do j = 1, W/2
+                    d_x(k_idx, (i-1)*2 + 1 + max_i(k_idx,i,j), (j-1)*2 + 1 + max_j(k_idx,i,j)) = &
+                        d_out(k_idx, i, j)
+                end do
+            end do
+        end do
+    end subroutine maxpool2x2_backward
+
 end module my_funcs
