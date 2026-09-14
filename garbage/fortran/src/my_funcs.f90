@@ -14,6 +14,7 @@ contains
         temp = mat_sigm(x)
         y = temp * (1 - temp)
     end function mat_sigm_dx
+    
     elemental function relu(x) result(y)
         real, intent(in) :: x
         real :: y
@@ -271,7 +272,8 @@ contains
         real :: y
         y = max(-limit, min(limit, x))
     end function clip
-        ! === MAX POOLING 2x2, stride=2, K каналов ===
+    
+    ! === MAX POOLING 2x2, stride=2, K каналов ===
     ! x         : (K, H, W) - вход, H и W должны быть чётными
     ! y         : (K, H/2, W/2) - результат
     ! max_i,max_j: индексы (0 или 1) внутри каждого блока 2x2, где был максимум -

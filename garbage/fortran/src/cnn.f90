@@ -7,15 +7,15 @@ program main
     integer, parameter :: input_w = 28
     integer, parameter :: hidden_1_h  = 26
     integer, parameter :: hidden_1_w = 26
-    integer, parameter :: pool_h = 13   ! 26/2, после MaxPool2x2
+    integer, parameter :: pool_h = 13       ! 26/2, после MaxPool2x2
     integer, parameter :: pool_w = 13
     integer, parameter :: hidden_2_h = 11   ! 13-3+1, conv_2 после pooling
     integer, parameter :: hidden_2_w = 11
 
     integer, parameter :: output_size = 10
     integer, parameter :: conv_size = 3
-    integer, parameter :: K = 8       ! число фильтров 1-го свёрточного слоя
-    integer, parameter :: K_out = 4  ! число фильтров 2-го свёрточного слоя
+    integer, parameter :: K = 8             ! число фильтров 1-го свёрточного слоя
+    integer, parameter :: K_out = 4         ! число фильтров 2-го свёрточного слоя
 
     integer, parameter :: batch_size = 12
     integer, parameter :: num_batches = 60000 / batch_size
@@ -40,12 +40,9 @@ program main
     real :: conv_1(K, conv_size, conv_size)
     real :: b_conv_1(K)
 
-    ! БАГ БЫЛ: conv_2 объявлен верно (4D), но b_conv_2/db_conv_2 - НЕТ
-    ! (были размера K вместо K_out - bias принадлежит ВЫХОДНОМУ фильтру)
     real :: conv_2(K_out, K, conv_size, conv_size)
     real :: b_conv_2(K_out)
 
-    ! БАГ БЫЛ: K вместо K_out в размере W_h2_o - hidden_layer_2 имеет K_out каналов
     real :: W_h2_o(output_size, K_out * hidden_2_h * hidden_2_w)
     real :: b_h2_o
 
@@ -53,7 +50,7 @@ program main
     real :: d_out_hidden_2_flat(K_out * hidden_2_h * hidden_2_w)
     real :: d_out_hidden_2(K_out, hidden_2_h, hidden_2_w)
     real :: d_out_hidden_1(K, hidden_1_h, hidden_1_w)
-    real :: d_out_pooled(K, pool_h, pool_w)   ! градиент ПОСЛЕ pooling (перед conv_2)
+    real :: d_out_pooled(K, pool_h, pool_w) 
     real :: d_unused(input_h, input_w)
 
     real :: dConv_1(K, conv_size, conv_size)
@@ -70,8 +67,6 @@ program main
     real :: dW_h2_o_acc(output_size, K_out * hidden_2_h * hidden_2_w)
     real :: db_h2_o_acc
 
-    ! Временные переменные для backward ОДНОЙ пары (k_out_idx, k_idx) -
-    ! просто скаляр/матрица 3x3, без лишней размерности K
     real :: dConv_2_temp(conv_size, conv_size)
     real :: db_conv_2_temp
     real :: d_input_temp(pool_h, pool_w)
@@ -151,17 +146,16 @@ program main
 
                 input_layer = train_images(shuffled_idx(idx), :, :)
 
-                ! === Forward: слой 1 ===
+                ! forward
                 do k_idx = 1, K
                     hidden_layer_1_z(k_idx, :, :) = conv2d(input_layer, conv_1(k_idx, :, :)) + b_conv_1(k_idx)
                 end do
                 hidden_layer_1 = leaky_relu(hidden_layer_1_z)
 
-                ! === MaxPooling 2x2 ===
+                
                 call maxpool2x2_forward(hidden_layer_1, pooled_layer, pool_max_i, pool_max_j, &
                                         K, hidden_1_h, hidden_1_w)
 
-                ! === Forward: слой 2 (полная многоканальная свёртка, вход - pooled_layer) ===
                 do k_out_idx = 1, K_out
                     hidden_layer_2_temp = 0.0
                     do k_idx = 1, K
@@ -179,7 +173,7 @@ program main
 
                 d_out_output = output_layer - y_true
 
-                ! === Backward: полносвязный слой ===
+
                 call backward_output_step(flatten3(hidden_layer_2), W_h2_o, d_out_output, &
                                            dW_h2_o, db_h2_o, d_out_hidden_2_flat, &
                                            output_size, K_out * hidden_2_h * hidden_2_w)
@@ -187,7 +181,6 @@ program main
                 d_out_hidden_2 = reshape(d_out_hidden_2_flat, [K_out, hidden_2_h, hidden_2_w])
                 d_out_hidden_2 = d_out_hidden_2 * leaky_relu_dx(hidden_layer_2_z)
 
-                ! === Backward: слой 2 -> pooled_layer ===
                 d_out_pooled = 0.0
                 do k_out_idx = 1, K_out
                     do k_idx = 1, K
@@ -202,16 +195,11 @@ program main
                     end do
                 end do
 
-                ! === Backward: pooled_layer -> hidden_1 (через MaxPool) ===
                 call maxpool2x2_backward(d_out_pooled, pool_max_i, pool_max_j, d_out_hidden_1, &
                                           K, hidden_1_h, hidden_1_w)
 
-                ! Домножаем на производную LeakyReLU первого слоя (d_out_hidden_1
-                ! сейчас - это dErr/d(hidden_layer_1 ПОСЛЕ активации), нужно
-                ! перевести в dErr/d(hidden_layer_1_z ДО активации))
                 d_out_hidden_1 = d_out_hidden_1 * leaky_relu_dx(hidden_layer_1_z)
 
-                ! === Backward: слой 1 -> вход ===
                 do k_idx = 1, K
                     call backward_step_conv(input_layer, conv_1(k_idx, :, :), d_out_hidden_1(k_idx, :, :), &
                                              dConv_1_k, db_conv_1_k, d_unused)

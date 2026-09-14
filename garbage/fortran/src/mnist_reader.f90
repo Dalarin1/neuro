@@ -20,7 +20,7 @@ contains
 
         open(fd, file="mnist-in-csv/mnist_train.csv", status="old", action="read")
 
-        ! Пропускаем заголовок (первая строка вида "label,pixel0,pixel1,...")
+        ! Пропускаем заголовок 
         read(fd, *)
 
         do i = 1, 60000
@@ -29,7 +29,6 @@ contains
 
         close(fd)
 
-        ! Нормализация пикселей 0..255 -> 0.0..1.0
         images = images / 255.0
 
         success = .true.
@@ -134,7 +133,6 @@ contains
         read(fd, *)
 
         do i = 1, 10000
-        ! ОДИН read на всю строку: label + все 784 пикселя разом
             read(fd, *) labels(i), flat_pixels
 
             ! Раскладываем плоский вектор 784 в матрицу 28x28

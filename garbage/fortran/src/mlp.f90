@@ -39,7 +39,7 @@ program main
     real :: d_out_output(output_size)      ! dL/dz на выходном слое = y_pred - y_true
     real :: d_out_hidden2(hidden_2_size)   ! dL/dy на hidden2 (приходит с выхода)
     real :: d_out_hidden1(hidden_1_size)   ! dL/dy на hidden1 (приходит с hidden2)
-    real :: d_unused(input_size)           ! градиент "по входу сети" - никому не нужен, но обязателен по сигнатуре
+    real :: d_unused(input_size)           ! градиент "по входу сети" - никому не нужен
 
     real :: train_images(784, 60000)
     integer :: train_labels(60000)
@@ -158,7 +158,7 @@ program main
 
     print *, "Обучение завершено."
 
-    ! === ПРОВЕРКА НА ТЕСТОВОМ ДАТАСЕТЕ ===
+    ! Проверка на тестовом сете
     call get_test_data(test_images, test_labels, test_dataset_loaded)
 
     if (.not. test_dataset_loaded) then
@@ -178,7 +178,6 @@ program main
         output_layer = forward_propagate_step(hidden_layer_2, W_h2_o, b_h2_o, &
                                                output_size, hidden_2_size, .false.)
 
-        ! predicted_label в диапазоне 0..9, maxloc возвращает индекс 1..10
         predicted_label = maxloc(output_layer, dim=1) - 1
 
         if (predicted_label == test_labels(idx)) then
@@ -190,7 +189,6 @@ program main
     print *, "=== Test accuracy: ", real(correct_count) / 10000.0 * 100.0, "% (", &
              correct_count, "/ 10000) ==="
 
-    ! Сохраняем веса для слопной рисовалки
     open(unit=30, file="weights.bin", access="stream", form="unformatted", &
          status="replace", action="write")
     write(30) W_i_h1
