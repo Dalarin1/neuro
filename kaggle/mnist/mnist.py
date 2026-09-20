@@ -8,8 +8,8 @@ from torchvision import transforms
 
 train_transform = transforms.Compose([
     transforms.ToPILImage(),                          
-    transforms.RandomRotation(degrees=45),            
-    transforms.RandomAffine(degrees=0, translate=(0.1, 0.1)), 
+    transforms.RandomRotation(degrees=30),            
+    transforms.RandomAffine(degrees=0, translate=(0.2, 0.2)), 
     transforms.ToTensor(),                             
 ])
 
@@ -56,7 +56,7 @@ class DigitCNN(nn.Module):
         self.fc1 = nn.Linear(16 * 7 * 7, 128)
         self.fc2 = nn.Linear(128, 128)
         self.fc3 = nn.Linear(128, 10) 
-        self.dropout = nn.Dropout(0.1)
+        self.dropout = nn.Dropout(0.2)
 
     def forward(self, x):
         x = self.pool(F.relu(self.bn1(self.conv1(x))))
@@ -73,10 +73,8 @@ class DigitCNN(nn.Module):
 model = DigitCNN()
 criterion = nn.CrossEntropyLoss()          
 optimizer = torch.optim.Adam(model.parameters(), lr=1e-3) 
-
-train_loader = DataLoader(train_ds, batch_size=24, shuffle=True)
-
-epochs = 15
+train_loader = DataLoader(train_ds, batch_size=12, shuffle=True)
+epochs = 20
 
 for epoch in range(epochs):
     model.train()
