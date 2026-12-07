@@ -43,7 +43,7 @@ def objective(trial):
     model = cat.CatBoostClassifier(**params)
     model.fit(train_pool, eval_set=val_pool, use_best_model=True)
     preds = model.predict_proba(X_test)[:, 1]
-    return roc_auc_score(y_test, preds)
+    return float(roc_auc_score(y_test, preds))
 
 study = optuna.create_study(direction="maximize")
 study.optimize(objective, n_trials=50, show_progress_bar=True)

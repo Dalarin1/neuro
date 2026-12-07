@@ -1,6 +1,6 @@
-from turtle import forward
 import numpy as np
 from typing import Any
+import random
 
 np.random.seed(0)
 
@@ -129,11 +129,10 @@ class TransformerEncoderLayer:
         }
         return dX
 
-
     def update_params(self, learning_rate):
         for name, dval in self.grads.items():
             param = getattr(self, name)
-            param -= learning_rate * dval  
+            param -= learning_rate * dval
 
 
 class TransformerDecoderLayer:
@@ -143,8 +142,8 @@ class TransformerDecoderLayer:
         self.scale = 1.0 / np.sqrt(self.d)
 
         # столбцы [0:d] -> Q, [d:2d] -> K, [2d:3d] -> V
-        self.W_qkv_1 = rng.randn(self.d, 3 * self.d) * 0.1 
-        self.W_qkv_2 = rng.randn(self.d, 3 * self.d) * 0.1  
+        self.W_qkv_1 = rng.randn(self.d, 3 * self.d) * 0.1
+        self.W_qkv_2 = rng.randn(self.d, 3 * self.d) * 0.1
 
         self.alpha_1 = np.ones(self.d)
         self.beta_1 = np.zeros(self.d)
@@ -246,11 +245,10 @@ class TransformerDecoderLayer:
         }
         return dX
 
-
     def update_params(self, learning_rate):
         for name, dval in self.grads.items():
             param = getattr(self, name)
-            param -= learning_rate * dval 
+            param -= learning_rate * dval
 
 
 class LogitLayer:
@@ -267,27 +265,14 @@ class LogitLayer:
         self.cache = {}
         self.grads = {}
 
-    def forward(self, Y):
-        
-        logits = Y @ self.W_vocab + self.b_vocab
+    def forward(self, inp):
+        logits = inp @ self.W_vocab + self.b_vocab
 
-        # log-softmax по строкам
-        shifted = logits - logits.max(axis=-1, keepdims=True)
-        log_sum_exp = np.log(np.exp(shifted).sum(axis=-1, keepdims=True))
-        log_probs = shifted - log_sum_exp
-        P = np.exp(log_probs)
-
-        self.cache = {"Y": Y, "P": P}
+        self.cache = {"inp": inp}
         return logits
 
-    def backward(self, grad):
-        c = self.cache
-        P, targets, Y = c["P"], c["targets"], c["Y"]
-        L = Y.shape[0]
-
-        dlogits = P.copy()
-        dlogits[np.arange(L), targets] -= 1.0
-        dlogits /= L
+    def backward(self, dlogits):
+        Y = self.cache["inp"]
 
         dW_vocab = Y.T @ dlogits
         db_vocab = dlogits.sum(axis=0)
@@ -299,7 +284,7 @@ class LogitLayer:
     def update_params(self, learning_rate):
         for name, dval in self.grads.items():
             param = getattr(self, name)
-            param -= learning_rate * dval  
+            param -= learning_rate * dval
 
 
 class LayerNormLayer:
@@ -319,7 +304,6 @@ class LayerNormLayer:
         self.grads = {"alpha": dalpha, "beta": dbeta}
         return dx
 
-
     def update_params(self, learning_rate):
         for name, dval in self.grads.items():
             param = getattr(self, name)
@@ -329,7 +313,7 @@ class LayerNormLayer:
 class EmbeddingLayer:
     def __init__(self, vocab_size: int, embedding_size: int, random_seed) -> None:
         rng = np.random.RandomState(random_seed)
-        self.W_emb = rng.randn(vocab_size, embedding_size) * 0.02  
+        self.W_emb = rng.randn(vocab_size, embedding_size) * 0.02
         self.grads = {}
         self.cache = {}
 
@@ -343,25 +327,56 @@ class EmbeddingLayer:
         np.add.at(dW_emb, inp, grad)
 
         self.grads = {"W_emb": dW_emb}
-        return None 
+        return None
 
     def update_params(self, learning_rate):
         self.W_emb -= learning_rate * self.grads["W_emb"]
-    
+
+
+class CrossEntropyLoss:
+    def __init__(self):
+        self.cache = {}
+
+    def forward(self, logits, targets):
+        L = logits.shape[0]
+
+        # log-softmax для численной стабильности
+        shifted = logits - logits.max(axis=-1, keepdims=True)
+        log_sum_exp = np.log(np.exp(shifted).sum(axis=-1, keepdims=True))
+        log_probs = shifted - log_sum_exp
+        P = np.exp(log_probs)
+
+        loss = -log_probs[np.arange(L), targets].mean()
+
+        self.cache = {"P": P, "targets": targets, "L": L}
+        return loss
+
+    def backward(self):
+        P, targets, L = self.cache["P"], self.cache["targets"], self.cache["L"]
+        dlogits = P.copy()
+        dlogits[np.arange(L), targets] -= 1.0
+        dlogits /= L
+        return dlogits
+
 
 class Network:
-    def __init__(self, layers: list[Any]) -> None:
+    def __init__(self, layers: list[Any], loss: Any) -> None:
         self.layers = layers
+        self.loss = loss
+
+    def forward(self, inp):
+        out = inp
+        for layer in self.layers:
+            out = layer.forward(out)
+        return out
 
     def result(self, inp, targets=None):
-        out = inp
-        for layer in self.layers[:-1]:
-            out = layer.forward(out)
-        logits, loss = self.layers[-1].forward(out, targets)
-        return logits, loss
+        pred = self.forward(inp)
+        loss_val = self.loss.forward(pred, targets) if targets is not None else None
+        return pred, loss_val
 
-    def backward(self, grad=None):
-        gr = grad
+    def backward(self):
+        gr = self.loss.backward()
         for i in range(len(self.layers) - 1, -1, -1):
             gr = self.layers[i].backward(gr)
         return gr
@@ -369,27 +384,84 @@ class Network:
     def update_params(self, learning_rate):
         for layer in self.layers:
             layer.update_params(learning_rate)
-            
 
-    def train(self, dataset, learning_rate=1e-3, epochs=1, log_every=50):
-        ...
+    def train(self, dataset, tokenizer, learning_rate=1e-3, epochs=1, log_every=50):
+        step = 0
+        running_loss = 0.0
+        for epoch in range(epochs):
+            random.shuffle(dataset)
+            for line in dataset:
+                token_ids = tokenizer.tokenize(line) + [tokenizer.EOS_token]
+                if len(token_ids) < 2:
+                    continue
+                inputs = np.array(token_ids[:-1])
+                targets = np.array(token_ids[1:])
+
+                _, loss_val = self.result(inputs, targets)
+                self.backward()
+                self.update_params(learning_rate)
+
+                running_loss += loss_val
+                step += 1
+                if step % log_every == 0:
+                    print(f"epoch {epoch} | step {step} | loss {running_loss/log_every:.4f}")
+                    running_loss = 0.0
 
 
 class ByteTokenizer:
     def __init__(self) -> None:
-        self.special_tokens = ['<EOS>', '<PAD>']
+        self.special_tokens = ["<EOS>", "<PAD>"]
         self.vocab_size = 256
 
-    def tokenize(self, text:str):
-        return [int(i) for i in text.encode('ascii')]
-    
+    def tokenize(self, text: str):
+        return [int(i) for i in text.encode("utf-8")]
+
     def detokenize(self, token_arr: list[int]):
-        return bytes(token_arr).decode('ascii', errors='replace')
+        return bytes(token_arr).decode("utf-8", errors="replace")
+
+    @property
+    def EOS_token(self):
+        return 0
+
+class BytePairTokenizer:
+    def __init__(self) -> None:
+        self.special_tokens = ["<EOS>", "<PAD>"]
+        self.vocab:dict[bytes, int] = {b'<EOS>': 0, b'<PAD>': 1}
+
+    def _prefill_vocab(self):
+        for i in range(2, 256):
+            self.vocab[i.to_bytes()] = i
+
+    # TODO
+    def learn(self, corpus: str):
+        raise NotImplementedError()
+
+    # TODO
+    def save_to_file(self, filepath):
+        raise NotImplementedError()
+    
+    # TODO
+    def load_from_file(self, filepath):
+        raise NotImplementedError()
+
+    # TODO
+    def tokenize(self, text: str):
+        raise NotImplementedError()
+        
+    
+    # TODO
+    def detokenize(self, token_arr: list[int]):
+        raise NotImplementedError()
 
     @property
     def EOS_token(self):
         return 0
     
+    @property
+    def vocab_size(self):
+        return len(self.vocab)
+    
+
 
 if __name__ == "__main__":
 
@@ -401,23 +473,28 @@ if __name__ == "__main__":
 
     embedding_layer = EmbeddingLayer(VOCAB_SIZE, EMBED_SIZE, 22)
 
-    network = Network([
-        embedding_layer,
-        TransformerDecoderLayer(EMBED_SIZE, 1),
-        TransformerDecoderLayer(EMBED_SIZE, 2),
-        TransformerDecoderLayer(EMBED_SIZE, 3),
-        LayerNormLayer(EMBED_SIZE, 8),
-        LogitLayer(EMBED_SIZE, VOCAB_SIZE, w_vocab=embedding_layer.W_emb.T, random_seed=4),
-    ])
+    network = Network(
+        [
+            embedding_layer,
+            TransformerDecoderLayer(EMBED_SIZE, 1),
+            TransformerDecoderLayer(EMBED_SIZE, 2),
+            TransformerDecoderLayer(EMBED_SIZE, 3),
+            LayerNormLayer(EMBED_SIZE, 8),
+            LogitLayer(
+                EMBED_SIZE, VOCAB_SIZE, w_vocab=embedding_layer.W_emb.T, random_seed=4
+            ),
+        ],
+        loss=CrossEntropyLoss(),
+    )
 
     text = input()
     token_ids = tokenizer.tokenize(text)
     generated = list(token_ids)
 
     def predict_next_token(network, token_ids):
-        logits = network.result(token_ids)   # logits: (L, vocab_size)
+        logits = network.result(token_ids)  # logits: (L, vocab_size)
         next_logits = logits[-1]
-        return int(np.argmax(next_logits))      
+        return int(np.argmax(next_logits))
 
     MAX_LEN = 100
     while True:
